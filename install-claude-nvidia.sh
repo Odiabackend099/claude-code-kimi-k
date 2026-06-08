@@ -1,10 +1,10 @@
 #!/bin/bash
 # ============================================================
 #  install-claude-nvidia.sh
-#  Claude Code + NVIDIA Kimi K2.6 — One-command setup
+#  Claude Code + Multi-Provider Fallback — One-command setup
 #  by ODIADEV AI (odia.dev)
 #
-#  Usage: ./install-claude-nvidia.sh nvapi-XXXXXX
+#  Usage: ./install-claude-nvidia.sh <gemini-key> <groq-key> <nvidia-key> [openrouter-key]
 # ============================================================
 
 set -e
@@ -26,28 +26,26 @@ header() { echo -e "\n${BOLD}${BLUE}━━━ $1 ━━━${RESET}"; }
 # ── Banner ───────────────────────────────────────────────────
 echo -e "${BOLD}${BLUE}"
 echo "  ╔═══════════════════════════════════════════════════╗"
-echo "  ║   Claude Code + NVIDIA Kimi K2.6 Installer       ║"
+echo "  ║   Claude Code + Multi-Provider Fallback Proxy     ║"
 echo "  ║   by ODIADEV AI · odia.dev                       ║"
 echo "  ╚═══════════════════════════════════════════════════╝"
 echo -e "${RESET}"
 
 # ── Argument check ───────────────────────────────────────────
-if [ -z "$1" ]; then
-  fail "No NVIDIA API key provided.\n  Usage: ./install-claude-nvidia.sh nvapi-XXXXXX [openrouter-key]"
+if [ -z "$3" ]; then
+  fail "Missing required API keys.\n  Usage: ./install-claude-nvidia.sh <gemini-key> <groq-key> <nvidia-key> [openrouter-key]"
 fi
 
-NVIDIA_API_KEY="$1"
-OPENROUTER_API_KEY="$2"
+GEMINI_API_KEY="$1"
+GROQ_API_KEY="$2"
+NVIDIA_API_KEY="$3"
+OPENROUTER_API_KEY="$4"
 
 if [[ "$NVIDIA_API_KEY" != nvapi-* ]]; then
-  fail "API key must start with 'nvapi-'. Got: $NVIDIA_API_KEY"
+  warn "NVIDIA API key usually starts with 'nvapi-'. Proceeding anyway..."
 fi
 
-if [ -n "$OPENROUTER_API_KEY" ]; then
-  ok "NVIDIA and OpenRouter API keys accepted."
-else
-  ok "NVIDIA API key accepted."
-fi
+ok "API keys accepted."
 
 # ── Step 1: Claude Code ──────────────────────────────────────
 header "Step 1 — Installing Claude Code"
@@ -91,7 +89,23 @@ LITELLM_CONFIG="$HOME/litellm-nvidia.yaml"
 
 cat > "$LITELLM_CONFIG" << EOF
 model_list:
-  - model_name: moonshotai/kimi-k2.6
+
+  # PRIMARY — Google Gemini 2.5 Flash
+  - model_name: primary
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: "${GEMINI_API_KEY}"
+      drop_params: true
+
+  # FALLBACK 1 — Groq Llama 3.3 (70B)
+  - model_name: groq-fallback
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: "${GROQ_API_KEY}"
+      drop_params: true
+
+  # FALLBACK 2 — NVIDIA Kimi K2.6
+  - model_name: nvidia-fallback
     litellm_params:
       model: nvidia_nim/moonshotai/kimi-k2.6
       api_key: "${NVIDIA_API_KEY}"
@@ -101,7 +115,8 @@ EOF
 if [ -n "$OPENROUTER_API_KEY" ]; then
 cat >> "$LITELLM_CONFIG" << EOF
 
-  - model_name: kimi-free-fallback
+  # FALLBACK 3 — OpenRouter Kimi free
+  - model_name: openrouter-fallback
     litellm_params:
       model: openrouter/moonshotai/kimi-k2.6:free
       api_key: "${OPENROUTER_API_KEY}"
@@ -120,13 +135,17 @@ EOF
 
 if [ -n "$OPENROUTER_API_KEY" ]; then
 cat >> "$LITELLM_CONFIG" << EOF
-  fallbacks: [{"moonshotai/kimi-k2.6": ["kimi-free-fallback"]}]
-  num_retries: 3
-  retry_after: 5
+  fallbacks: [{"primary": ["groq-fallback", "nvidia-fallback", "openrouter-fallback"]}]
+EOF
+else
+cat >> "$LITELLM_CONFIG" << EOF
+  fallbacks: [{"primary": ["groq-fallback", "nvidia-fallback"]}]
 EOF
 fi
 
 cat >> "$LITELLM_CONFIG" << EOF
+  num_retries: 3
+  retry_after: 5
 
 general_settings:
   master_key: "any-string-works-here"
@@ -203,6 +222,7 @@ ZSHRC="$HOME/.zshrc"
 # Remove old conflicting ANTHROPIC_* lines first
 if [ -f "$ZSHRC" ]; then
   sed -i '' '/# Claude Code + NVIDIA/,/CLAUDE_CODE_SUBAGENT_MODEL/d' "$ZSHRC" 2>/dev/null || true
+  sed -i '' '/# Claude Code + Multi-Provider/,/NVIDIA_API_KEY/d' "$ZSHRC" 2>/dev/null || true
   sed -i '' '/ANTHROPIC_BASE_URL/d' "$ZSHRC" 2>/dev/null || true
   sed -i '' '/ANTHROPIC_API_KEY/d' "$ZSHRC" 2>/dev/null || true
   sed -i '' '/ANTHROPIC_AUTH_TOKEN/d' "$ZSHRC" 2>/dev/null || true
@@ -214,14 +234,14 @@ fi
 
 cat >> "$ZSHRC" << EOF
 
-# Claude Code + NVIDIA Kimi K2.6 (via LiteLLM Proxy) — added by install-claude-nvidia.sh
+# Claude Code + Multi-Provider Fallback Proxy — added by install-claude-nvidia.sh
 unset ANTHROPIC_MODEL ANTHROPIC_AUTH_TOKEN
 export ANTHROPIC_BASE_URL="http://localhost:4000"
 export ANTHROPIC_API_KEY="any-string-works-here"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="moonshotai/kimi-k2.6"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="moonshotai/kimi-k2.6"
-export ANTHROPIC_DEFAULT_OPUS_MODEL="moonshotai/kimi-k2.6"
-export CLAUDE_CODE_SUBAGENT_MODEL="moonshotai/kimi-k2.6"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="primary"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="primary"
+export ANTHROPIC_DEFAULT_OPUS_MODEL="primary"
+export CLAUDE_CODE_SUBAGENT_MODEL="primary"
 export NVIDIA_API_KEY="${NVIDIA_API_KEY}"
 EOF
 
@@ -230,7 +250,6 @@ ok "~/.zshrc updated."
 # ── Step 7: VS Code / Cursor / Windsurf extension config ─────
 header "Step 7 — Configuring VS Code Claude Code extension"
 
-# The env vars Claude Code extension reads from editor settings.json
 CLAUDE_EXT_ENV='{
         "ANTHROPIC_BASE_URL": "http://localhost:4000",
         "ANTHROPIC_AUTH_TOKEN": "any-string-works-here",
@@ -238,7 +257,6 @@ CLAUDE_EXT_ENV='{
         "DISABLE_PROMPT_CACHING": "1"
     }'
 
-# Python helper — merges claude env block into any editor settings.json
 configure_editor_settings() {
   local SETTINGS_FILE="$1"
   local EDITOR_NAME="$2"
@@ -252,12 +270,10 @@ configure_editor_settings() {
 
   info "Configuring $EDITOR_NAME at $SETTINGS_FILE ..."
 
-  # Create settings file if it doesn't exist
   if [ ! -f "$SETTINGS_FILE" ]; then
     echo '{}' > "$SETTINGS_FILE"
   fi
 
-  # Use Python to safely merge the claude env block into existing JSON
   python3 - "$SETTINGS_FILE" << 'PYEOF'
 import json, sys
 
@@ -270,7 +286,6 @@ try:
 except json.JSONDecodeError:
     settings = {}
 
-# Inject/overwrite the claude env block
 settings["claude-code.environmentVariables"] = {
     "ANTHROPIC_BASE_URL": "http://localhost:4000",
     "ANTHROPIC_AUTH_TOKEN": "any-string-works-here",
@@ -278,7 +293,6 @@ settings["claude-code.environmentVariables"] = {
     "DISABLE_PROMPT_CACHING": "1"
 }
 
-# Ensure sensible defaults if not already set
 settings.setdefault("claudeCode.allowDangerouslySkipPermissions", True)
 settings.setdefault("claudeCode.preferredLocation", "panel")
 
@@ -294,13 +308,11 @@ PYEOF
   fi
 }
 
-# Install extension via CLI if available, then configure settings
 install_and_configure() {
   local CLI="$1"
   local SETTINGS_FILE="$2"
   local EDITOR_NAME="$3"
 
-  # Try to install extension
   if command -v "$CLI" &>/dev/null; then
     info "Installing Claude Code extension in $EDITOR_NAME..."
     "$CLI" --install-extension anthropic.claude-code --force 2>/dev/null && \
@@ -311,7 +323,6 @@ install_and_configure() {
     info "  Open $EDITOR_NAME → Extensions → search 'Claude Code' → Install (Anthropic)"
   fi
 
-  # Always configure settings regardless of CLI availability
   configure_editor_settings "$SETTINGS_FILE" "$EDITOR_NAME"
 }
 
@@ -347,19 +358,19 @@ for i in {1..15}; do
 done
 
 # ── Step 9: Quick API test ───────────────────────────────────
-header "Step 9 — Testing NVIDIA connection"
+header "Step 9 — Testing Primary Model connection"
 
-info "Sending test request to NVIDIA via proxy..."
+info "Sending test request to Primary Model via proxy..."
 RESPONSE=$(curl -s -X POST http://localhost:4000/v1/messages \
   -H "Content-Type: application/json" \
   -H "anthropic-version: 2023-06-01" \
   -H "x-api-key: any-string-works-here" \
-  -d '{"model":"moonshotai/kimi-k2.6","max_tokens":15,"messages":[{"role":"user","content":"Reply with: SETUP-COMPLETE"}]}' 2>/dev/null || true)
+  -d '{"model":"primary","max_tokens":15,"messages":[{"role":"user","content":"Reply with: SETUP-COMPLETE"}]}' 2>/dev/null || true)
 
 if echo "$RESPONSE" | grep -q "SETUP-COMPLETE\|content"; then
-  ok "Kimi K2.6 responded via NVIDIA! Pipeline is working."
+  ok "Primary Model responded via Proxy! Pipeline is working."
 elif echo "$RESPONSE" | grep -q "429"; then
-  warn "NVIDIA rate limit hit (free tier: 40 req/min). Setup is correct — wait 60s and run 'claude'."
+  warn "Rate limit hit. Setup is correct — wait 60s and run 'claude'."
 else
   warn "Could not verify response. Check: $LOG_PATH"
 fi
@@ -377,20 +388,12 @@ echo -e "  • LiteLLM proxy           → $(which litellm 2>/dev/null || echo '
 echo -e "  • Proxy config            → $LITELLM_CONFIG"
 echo -e "  • Mac LaunchAgent         → $PLIST_PATH (auto-starts on boot)"
 echo -e "  • Claude settings         → ~/.claude/settings.json"
-echo -e "  • VS Code extension       → claude-code.environmentVariables configured"
-echo -e "  • Cursor extension        → claude-code.environmentVariables configured"
-echo -e "  • Windsurf extension      → claude-code.environmentVariables configured"
 echo -e "  • Shell exports           → ~/.zshrc"
 echo ""
 echo -e "  ${BOLD}Terminal — start coding now:${RESET}"
 echo -e "  ${BLUE}  source ~/.zshrc${RESET}"
 echo -e "  ${BLUE}  cd your-project${RESET}"
-echo -e "  ${BLUE}  claude${RESET}"
-echo ""
-echo -e "  ${BOLD}VS Code / Cursor / Windsurf:${RESET}"
-echo -e "  ${BLUE}  1. Fully quit and reopen your editor (Cmd+Q then reopen)${RESET}"
-echo -e "  ${BLUE}  2. Open Claude Code panel${RESET}"
-echo -e "  ${BLUE}  3. Type anything — Kimi K2.6 will respond${RESET}"
+echo -e "  ${BLUE}  claude --model primary${RESET}"
 echo ""
 echo -e "  ${BOLD}Proxy logs:${RESET} $LOG_PATH"
 echo -e "  ${BOLD}by ODIADEV AI · odia.dev${RESET}"
