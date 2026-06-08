@@ -90,10 +90,24 @@ LITELLM_CONFIG="$HOME/litellm-nvidia.yaml"
 cat > "$LITELLM_CONFIG" << EOF
 model_list:
 
-  # PRIMARY — Google Gemini 2.5 Flash
+  # PRIMARY — Google Gemini 2.0 Flash
   - model_name: primary
     litellm_params:
-      model: gemini/gemini-2.5-flash
+      model: gemini/gemini-2.0-flash
+      api_key: "${GEMINI_API_KEY}"
+      drop_params: true
+
+  # ALIAS FOR VS CODE EXTENSION (Kimi)
+  - model_name: moonshotai/kimi-k2.6
+    litellm_params:
+      model: gemini/gemini-2.0-flash
+      api_key: "${GEMINI_API_KEY}"
+      drop_params: true
+
+  # ALIAS FOR VS CODE EXTENSION (Sonnet)
+  - model_name: claude-3-5-sonnet-20241022
+    litellm_params:
+      model: gemini/gemini-2.0-flash
       api_key: "${GEMINI_API_KEY}"
       drop_params: true
 
@@ -130,16 +144,23 @@ litellm_settings:
   drop_params: true
   modify_params: true
   request_timeout: 120
-  force_tool_choice_auto: true
 EOF
 
 if [ -n "$OPENROUTER_API_KEY" ]; then
 cat >> "$LITELLM_CONFIG" << EOF
-  fallbacks: [{"primary": ["groq-fallback", "nvidia-fallback", "openrouter-fallback"]}]
+  fallbacks: [
+    {"primary": ["groq-fallback", "nvidia-fallback", "openrouter-fallback"]},
+    {"moonshotai/kimi-k2.6": ["groq-fallback", "nvidia-fallback", "openrouter-fallback"]},
+    {"claude-3-5-sonnet-20241022": ["groq-fallback", "nvidia-fallback", "openrouter-fallback"]}
+  ]
 EOF
 else
 cat >> "$LITELLM_CONFIG" << EOF
-  fallbacks: [{"primary": ["groq-fallback", "nvidia-fallback"]}]
+  fallbacks: [
+    {"primary": ["groq-fallback", "nvidia-fallback"]},
+    {"moonshotai/kimi-k2.6": ["groq-fallback", "nvidia-fallback"]},
+    {"claude-3-5-sonnet-20241022": ["groq-fallback", "nvidia-fallback"]}
+  ]
 EOF
 fi
 
@@ -149,9 +170,68 @@ cat >> "$LITELLM_CONFIG" << EOF
 
 general_settings:
   master_key: "any-string-works-here"
+  custom_callbacks: ["litellm_custom_callbacks.MyCustomHandler"]
 EOF
 
 ok "LiteLLM config written to $LITELLM_CONFIG"
+
+# ── Step 3b: LiteLLM custom callback ─────────────────────────
+header "Step 3b — Writing LiteLLM custom callback"
+
+CALLBACK_FILE="$HOME/litellm_custom_callbacks.py"
+
+cat > "$CALLBACK_FILE" << 'EOF'
+import sys
+import os
+from litellm.integrations.custom_logger import CustomLogger
+
+class MyCustomHandler(CustomLogger):
+    def __init__(self):
+        super().__init__()
+
+    async def async_pre_call_hook(self, user_api_key_dict, data):
+        """
+        Intercept the incoming request data and remove any thinking_blocks or thinking content
+        blocks that are not supported by non-Anthropic providers like Groq or Gemini.
+        """
+        try:
+            if "messages" in data and isinstance(data["messages"], list):
+                for msg in data["messages"]:
+                    # Remove the thinking_blocks parameter directly on the message dict
+                    if "thinking_blocks" in msg:
+                        msg.pop("thinking_blocks", None)
+
+                    # If content is a list of blocks, filter out/convert thinking blocks
+                    content = msg.get("content")
+                    if isinstance(content, list):
+                        new_content = []
+                        for block in content:
+                            if isinstance(block, dict):
+                                block_type = block.get("type")
+                                if block_type in ["thinking", "thinking_blocks"]:
+                                    # Convert the thinking block into a readable text block so the LLM retains context
+                                    thinking_text = block.get("thinking", "")
+                                    if thinking_text:
+                                        new_content.append({
+                                            "type": "text",
+                                            "text": f"[thinking: {thinking_text}]"
+                                        })
+                                elif block_type == "text":
+                                    new_content.append(block)
+                                else:
+                                    # Keep other blocks (image, tool_use, tool_result, etc.)
+                                    new_content.append(block)
+                            else:
+                                new_content.append(block)
+                        msg["content"] = new_content
+        except Exception as e:
+            # Prevent failures in this hook from blocking requests
+            print(f"Error in async_pre_call_hook: {e}", file=sys.stderr)
+
+        return data
+EOF
+
+ok "Custom callback written to $CALLBACK_FILE"
 
 # ── Step 4: LaunchAgent (auto-start on boot) ─────────────────
 header "Step 4 — Setting up LaunchAgent (auto-start on boot)"
@@ -169,6 +249,11 @@ cat > "$PLIST_PATH" << EOF
 <dict>
   <key>Label</key>
   <string>litellm.proxy</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key>
+    <string>${HOME}</string>
+  </dict>
   <key>ProgramArguments</key>
   <array>
     <string>${LITELLM_BIN}</string>
