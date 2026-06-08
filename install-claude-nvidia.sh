@@ -33,16 +33,21 @@ echo -e "${RESET}"
 
 # ── Argument check ───────────────────────────────────────────
 if [ -z "$1" ]; then
-  fail "No NVIDIA API key provided.\n  Usage: ./install-claude-nvidia.sh nvapi-XXXXXX"
+  fail "No NVIDIA API key provided.\n  Usage: ./install-claude-nvidia.sh nvapi-XXXXXX [openrouter-key]"
 fi
 
 NVIDIA_API_KEY="$1"
+OPENROUTER_API_KEY="$2"
 
 if [[ "$NVIDIA_API_KEY" != nvapi-* ]]; then
   fail "API key must start with 'nvapi-'. Got: $NVIDIA_API_KEY"
 fi
 
-ok "NVIDIA API key accepted."
+if [ -n "$OPENROUTER_API_KEY" ]; then
+  ok "NVIDIA and OpenRouter API keys accepted."
+else
+  ok "NVIDIA API key accepted."
+fi
 
 # ── Step 1: Claude Code ──────────────────────────────────────
 header "Step 1 — Installing Claude Code"
@@ -91,12 +96,37 @@ model_list:
       model: nvidia_nim/moonshotai/kimi-k2.6
       api_key: "${NVIDIA_API_KEY}"
       drop_params: true
+EOF
+
+if [ -n "$OPENROUTER_API_KEY" ]; then
+cat >> "$LITELLM_CONFIG" << EOF
+
+  - model_name: kimi-free-fallback
+    litellm_params:
+      model: openrouter/moonshotai/kimi-k2.6:free
+      api_key: "${OPENROUTER_API_KEY}"
+      drop_params: true
+EOF
+fi
+
+cat >> "$LITELLM_CONFIG" << EOF
 
 litellm_settings:
   drop_params: true
   modify_params: true
   request_timeout: 120
   force_tool_choice_auto: true
+EOF
+
+if [ -n "$OPENROUTER_API_KEY" ]; then
+cat >> "$LITELLM_CONFIG" << EOF
+  fallbacks: [{"moonshotai/kimi-k2.6": ["kimi-free-fallback"]}]
+  num_retries: 3
+  retry_after: 5
+EOF
+fi
+
+cat >> "$LITELLM_CONFIG" << EOF
 
 general_settings:
   master_key: "any-string-works-here"
