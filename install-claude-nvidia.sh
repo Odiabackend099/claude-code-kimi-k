@@ -91,6 +91,15 @@ model_list:
       model: nvidia_nim/moonshotai/kimi-k2.6
       api_key: "${NVIDIA_API_KEY}"
       drop_params: true
+
+litellm_settings:
+  drop_params: true
+  modify_params: true
+  request_timeout: 120
+  force_tool_choice_auto: true
+
+general_settings:
+  master_key: "any-string-works-here"
 EOF
 
 ok "LiteLLM config written to $LITELLM_CONFIG"
